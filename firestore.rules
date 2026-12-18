@@ -1,0 +1,44 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ① 방을 만들 수 있는 교사 계정 (구글 이메일)을 여기에 적어 주세요.
+    //    여러 명이면 쉼표로 구분: ['a@school.kr', 'b@school.kr']
+    function isTeacher() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in ['teacher@example.com'];
+    }
+
+    function signedIn() { return request.auth != null; }
+
+    function room(code) {
+      return get(/databases/$(database)/documents/rooms/$(code));
+    }
+    function isHost(code) {
+      return signedIn() && room(code).data.hostUid == request.auth.uid;
+    }
+
+    match /rooms/{code} {
+      // 로그인한 사람은 방 상태를 읽을 수 있어요. (비공개 선택은 여기에 없어요)
+      allow read: if signedIn();
+      // 방은 교사만 만들고, 방장(만든 사람)만 바꿀 수 있어요.
+      allow create: if isTeacher() && request.resource.data.hostUid == request.auth.uid;
+      allow update, delete: if signedIn() && resource.data.hostUid == request.auth.uid;
+
+      // 참가자 목록: 본인은 대기실(lobby)일 때만 입장, 방장은 내보내기 가능
+      match /players/{uid} {
+        allow read: if signedIn();
+        allow create: if signedIn() && request.auth.uid == uid && room(code).data.phase == 'lobby';
+        allow update: if signedIn() && (request.auth.uid == uid || isHost(code));
+        allow delete: if signedIn() && (request.auth.uid == uid || isHost(code));
+      }
+
+      // 모둠별 비공개 선택: 그 모둠 대표와 방장만 읽고 쓸 수 있어요.
+      match /actions/{slot} {
+        allow read, write: if isHost(code)
+          || (signedIn() && room(code).data.slots[int(slot)] == request.auth.uid);
+      }
+    }
+  }
+}
